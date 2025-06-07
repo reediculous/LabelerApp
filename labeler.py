@@ -14,6 +14,9 @@ from state_saver import load_state, save_state
 
 global t_peak
 
+def filter_data(data):
+    return True
+
 def combined_function(t, A, k, lambda_):
     global t_peak
     sigmoid = np.exp(-k * (t - t_peak))
@@ -136,7 +139,7 @@ class InteractivePlotter(QMainWindow):
                 }
             fp = FileProcessor(
                 self.batch_size, data,
-                filter_func=lambda data: max(np.abs(data)) > 0.05,
+                filter_func=filter_data,
                 overlap_size=self.overlap_size
             )
             self.current_batches = fp.split_into_batches()
@@ -387,7 +390,7 @@ class InteractivePlotter(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     config = load_config()
-    directory = config.get("data_folder", "data_2600+")
+    directory = config.get("data_folder", "novel_data")
     if not os.path.isabs(directory):
         directory = exe_dir_path(directory)
     selection_file = config.get("selections_file", "selections.json")

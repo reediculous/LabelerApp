@@ -101,6 +101,44 @@ class FileProcessor:
             self.filter = filter_func
         else:
             self.filter = lambda _: True
+        # Temp
+        self.reference = [
+            29,
+            34,
+            42,
+            43,
+            44,
+            54,
+            138,
+            142,
+            151,
+            152,
+            153,
+            157,
+            162,
+            164,
+            175,
+            260,
+            266,
+            360,
+            376,
+            377,
+            383,
+            391,
+            404,
+            481,
+            482,
+            494,
+            496,
+            589,
+            595,
+            599,
+            604,
+            613,
+            615,
+            620,
+            633,
+        ]
 
     def split_into_batches(self):
         result = []
@@ -113,6 +151,15 @@ class FileProcessor:
 
             batch_current_t = self.data['t'][start:end]
             batch_current_i = self.data['i'][start:end]
+
+            if self.filter and batch_num in self.reference:
+                print('True Positive')
+            if self.filter and batch_num not in self.reference:
+                print('False Positive')
+            if not self.filter and batch_num in self.reference:
+                print('False Negative')
+            if not self.filter and batch_num not in self.reference:
+                print('True Negative')
 
             if self.filter(batch_current_i):
                 result.append({
