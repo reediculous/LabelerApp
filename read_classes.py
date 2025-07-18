@@ -3,6 +3,7 @@ from typing import Callable
 import zipfile
 import numpy as np
 import re
+import matplotlib.pyplot as plt
 
 
 class NpzFileIterator:
@@ -102,8 +103,17 @@ class FileProcessor:
         else:
             self.filter = lambda _: True
         # Temp
+        self.noise_only_stats = {
+            'max': []
+        }
+        self.conf_matrix = {
+            'True Positive': 0,
+            'True Negative': 0,
+            'False Positive': 0,
+            'False Negative': 0
+        }
         self.reference = [
-            29,
+           29,
             34,
             42,
             43,
@@ -119,6 +129,7 @@ class FileProcessor:
             164,
             175,
             260,
+            261,
             266,
             360,
             376,
@@ -152,20 +163,32 @@ class FileProcessor:
             batch_current_t = self.data['t'][start:end]
             batch_current_i = self.data['i'][start:end]
 
-            if self.filter and batch_num in self.reference:
-                print('True Positive')
-            if self.filter and batch_num not in self.reference:
-                print('False Positive')
-            if not self.filter and batch_num in self.reference:
-                print('False Negative')
-            if not self.filter and batch_num not in self.reference:
-                print('True Negative')
+            if self.filter(batch_current_i) and batch_num in self.reference:
+                self.conf_matrix['True Positive'] += 1
+            if self.filter(batch_current_i) and batch_num not in self.reference:
+                self.conf_matrix['False Positive'] += 1
+            if not self.filter(batch_current_i) and batch_num in self.reference:
+                self.conf_matrix['False Negative'] += 1
+            if not self.filter(batch_current_i) and batch_num not in self.reference:
+                self.conf_matrix['True Negative'] += 1
 
-            if self.filter(batch_current_i):
+            if batch_num - 1 not in self.reference:
+                self.noise_only_stats['max'].append(
+                    np.mean(np.abs(batch_current_i[100::]))
+                )
+
+            verdict, potential_events = self.filter(batch_current_i)
+
+            if verdict:
                 result.append({
                     't': batch_current_t,
                     'i': batch_current_i,
                     'batch_index': batch_num,
-                    'global_index': start
+                    'global_index': start,
+                    'potential_events': potential_events
                 })
+
+        for k in self.conf_matrix:
+            print(f"{k}: {self.conf_matrix[k]}")
+        print(np.max(self.noise_only_stats['max']))
         return result

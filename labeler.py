@@ -1,5 +1,5 @@
 from PyQt5.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget, QPushButton, QMessageBox
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QTimer
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 from mpl_toolkits.axes_grid1.inset_locator import inset_axes
@@ -10,12 +10,89 @@ import json
 from config_loader import load_config, exe_dir_path
 from read_classes import NpzFileIterator, FileProcessor
 from scipy.optimize import curve_fit
+from scipy.integrate import trapezoid
 from state_saver import load_state, save_state
 
 global t_peak
 
-def filter_data(data):
-    return True
+def filter_data(data, voltage=1800):
+    return True, []
+    params = {
+        1600: {
+            'h_threshold': 0.01,
+            'chunk_size': 15,
+            'overlap': 10,
+            'q_threshold': 0.15,
+        },
+        1800: {
+            'h_threshold': 0.025,
+            'chunk_size': 15,
+            'overlap': 10,
+            'q_threshold': 0.22,
+        },
+        2000: {
+            'h_threshold': 0.02,
+            'chunk_size': 15,
+            'overlap': 10,
+            'q_threshold': 0.15,
+        },
+    }
+
+    data = np.asarray(data)
+
+    chunk_size = params[voltage]['chunk_size']
+    overlap = params[voltage]['overlap']
+    q_threshold = params[voltage]['q_threshold']
+    h_threshold = params[voltage]['h_threshold']
+
+    step = chunk_size - overlap
+
+    result = False
+    potential_events = []
+
+    # --- 1. Area-based detection ---
+    for start in range(0, len(data) - chunk_size + 1, step):
+        chunk_start = start
+        chunk_end = start + chunk_size
+        chunk = data[chunk_start:chunk_end]
+        area = np.trapz(chunk)
+        if abs(area) > q_threshold:
+            result = True
+            potential_events.append([chunk_start, chunk_end])
+
+    # --- 2. Height-based detection ---
+    mean = np.mean(data)
+    deviations = np.abs(data - mean)
+    event_indices = np.where(deviations > h_threshold)[0]
+    if event_indices.size > 0:
+        result = True
+        # Group consecutive indices into intervals
+        start_idx = event_indices[0]
+        end_idx = event_indices[0]
+        for idx in event_indices[1:]:
+            if idx == end_idx + 1:
+                end_idx = idx
+            else:
+                potential_events.append([start_idx, end_idx + 1])  # end is exclusive
+                start_idx = idx
+                end_idx = idx
+        potential_events.append([start_idx, end_idx + 1])
+
+    # --- 3. Merge overlapping/adjacent intervals ---
+    if potential_events:
+        # Sort intervals by start
+        potential_events.sort(key=lambda x: x[0])
+        merged = [potential_events[0]]
+        for current in potential_events[1:]:
+            prev = merged[-1]
+            # If current interval overlaps or is adjacent to previous, merge them
+            if current[0] <= prev[1]:
+                merged[-1] = [prev[0], max(prev[1], current[1])]
+            else:
+                merged.append(current)
+        potential_events = merged
+
+    return result, potential_events
 
 def combined_function(t, A, k, lambda_):
     global t_peak
@@ -40,7 +117,7 @@ class InteractivePlotter(QMainWindow):
 
         # Store current file information
         self.current_file = None
-        self.batch_size = 300
+        self.batch_size = 2000
         self.overlap_size = 50
 
         # Dictionary to store selections organized by file
@@ -120,6 +197,8 @@ class InteractivePlotter(QMainWindow):
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Space:
+            if len(self.selection_lines) > 0:
+                print(self.current_batch_index + 1)
             self.next_plot()
         super().keyPressEvent(event)
 
@@ -156,19 +235,26 @@ class InteractivePlotter(QMainWindow):
         self.current_t = batch['t']
         self.current_i = batch['i']
         self.batch_index_to_save = batch['batch_index']
+        batch_start_idx = batch['global_index']
+        batch_end_idx = batch_start_idx + len(self.current_t)
 
         # Plot main data
         self.ax.plot(self.current_t, self.current_i)
-        self.ax.set_ylim((-0.5, 2))
+
+        if 'potential_events' in batch:
+            for (event_start, event_end) in batch['potential_events']:
+                event_start_t = self.current_t[max(0, event_start)]
+                event_end_t = self.current_t[min(event_end, len(self.current_t) - 1)]
+                self.ax.axvspan(event_start_t, event_end_t, color='blue', alpha=0.12, zorder=1)
+
+        self.ax.set_ylim((-0.1, 2))
 
         # Color overlap areas
         if self.overlap_size > 0:
-            # Start overlap
             if self.current_batch_index > 0:
                 self.ax.axvspan(self.current_t[0],
                                 self.current_t[self.overlap_size],
                                 color='red', alpha=0.1)
-            # End overlap
             if self.current_batch_index < len(self.current_batches) - 1:
                 self.ax.axvspan(self.current_t[-self.overlap_size],
                                 self.current_t[-1],
@@ -183,15 +269,43 @@ class InteractivePlotter(QMainWindow):
             l1 = self.ax.axvline(x=start, color='#00ff00', linestyle='--', linewidth=2.5, picker=5, zorder=10)
             yloc = np.max(self.current_i) + 0.05
             t1 = self.ax.text(start, yloc, "start", color='#00cc00', fontsize=9, fontweight='bold',
-                              ha='center', va='bottom', zorder=15, bbox=dict(facecolor='white', edgecolor='none', alpha=0.5, pad=1))
-
+                            ha='center', va='bottom', zorder=15, bbox=dict(facecolor='white', edgecolor='none', alpha=0.5, pad=1))
             # --- Improved: end line (thick, bright red), labeled ---
             l2 = self.ax.axvline(x=end, color='#ff3333', linestyle='--', linewidth=2.5, picker=5, zorder=10)
             t2 = self.ax.text(end, yloc, "end", color='#ff3333', fontsize=9, fontweight='bold',
-                              ha='center', va='bottom', zorder=15, bbox=dict(facecolor='white', edgecolor='none', alpha=0.5, pad=1))
-
+                            ha='center', va='bottom', zorder=15, bbox=dict(facecolor='white', edgecolor='none', alpha=0.5, pad=1))
             self.selection_lines.append((l1, t1, (start, end), 'start'))
             self.selection_lines.append((l2, t2, (start, end), 'end'))
+
+        # === NEW: Show previous-batch (and overlapping) selections in ORANGE ===
+        # Only show "other" selections not currently in self.selected_points
+        selections = self.file_selections.get(self.current_file, {}).get('selections', [])
+        for region in selections:
+            start_idx = region['start_index']
+            end_idx = region['end_index']
+
+            # Only draw if region overlaps current batch window
+            if end_idx >= batch_start_idx and start_idx < batch_end_idx:
+                # Map to local indices in current batch
+                local_start = max(start_idx, batch_start_idx) - batch_start_idx
+                local_end = min(end_idx, batch_end_idx-1) - batch_start_idx
+                # Make sure within bounds
+                if 0 <= local_start < len(self.current_t) and 0 <= local_end < len(self.current_t):
+                    t_start = self.current_t[local_start]
+                    t_end = self.current_t[local_end]
+                    # Don't draw if this selection is already in self.selected_points (prevents duplication)
+                    # Compare by time, with a small tolerance for floating point rounding
+                    already_selected = any(
+                        abs(sel_start - t_start) < 1e-10 and abs(sel_end - t_end) < 1e-10
+                        for (sel_start, sel_end) in self.selected_points
+                    )
+                    if not already_selected:
+                        # Show as orange region, thin lines and text
+                        self.ax.axvspan(t_start, t_end, color='orange', alpha=0.10, zorder=0)
+                        self.ax.axvline(t_start, color='orange', linestyle=':', alpha=0.6, linewidth=1.2)
+                        self.ax.axvline(t_end, color='orange', linestyle=':', alpha=0.6, linewidth=1.2)
+                        self.ax.text((t_start+t_end)/2, np.max(self.current_i) + 0.04, "prev",
+                                    color='orange', fontsize=8, ha='center', va='bottom', fontstyle='italic', alpha=0.7)
 
         # Remove old zoom window if it exists
         if self.zoom_window is not None:
@@ -199,9 +313,9 @@ class InteractivePlotter(QMainWindow):
 
         # Create new zoom window
         self.zoom_window = inset_axes(self.ax,
-                                      width="30%",
-                                      height="30%",
-                                      loc='upper right')
+                                    width="30%",
+                                    height="30%",
+                                    loc='upper right')
         self.zoom_window.set_xlabel('Time (s)')
         self.zoom_window.set_ylabel('Current')
         self.zoom_window.set_ylim((

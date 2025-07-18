@@ -1,2 +1,2 @@
-data_folder: "../novel_data"
+data_folder: "../cgl"
 selections_file: "selections.json"
