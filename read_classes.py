@@ -16,6 +16,8 @@ class NpzFileIterator:
             skip (int): Number of files to skip from the beginning
         """
         self.directory = directory
+        self.capacitor_current_amp = 1.478774e-04 # TODO: remove hard-coding
+        self.capacitor_current_delay = -7.068553539992742e-06
         # Sort the files alphanumerically
         self._files = sorted([file for file in os.listdir(directory) if file.endswith('.npz')])
 
@@ -53,10 +55,32 @@ class NpzFileIterator:
             filepath = os.path.join(self.directory, file)
             try:
                 data = np.load(filepath)['data']
+
+                v = data[1]
+                t = data[0]
+                i = data[2] / 50
+
+                v_peak_idx = np.argmax(v)
+                t_v_peak = t[v_peak_idx]
+                t_c_peak = t_v_peak + self.capacitor_current_delay
+
+                if len(t) == 0:
+                    continue
+
+                omega = 2 * np.pi * 30000  # angular frequency, rad/s
+
+                # Sine phase: we want the peak of the sine at t_c_peak_s
+                # sin(ω t + φ) peaks at t_c_peak_s ->
+                # ω * t_c_peak_s + φ = π/2 ==> φ = π/2 - ω*t_c_peak_s
+                phi = np.pi/2 - omega * t_c_peak
+
+                capacitor_current = self.capacitor_current_amp * np.sin(omega * t + phi)
+
                 data = {
-                    't': data[0],
-                    'v': data[1],
-                    'i': data[2]
+                    't': t,
+                    'v': v,
+                    'i': i,
+                    'ci': capacitor_current
                 }
                 return voltage, frequency, data, filepath
             except zipfile.BadZipfile:
@@ -162,6 +186,8 @@ class FileProcessor:
 
             batch_current_t = self.data['t'][start:end]
             batch_current_i = self.data['i'][start:end]
+            batch_current_ci = self.data['ci'][start:end]
+            batch_current_v = self.data['v'][start:end]
 
             if self.filter(batch_current_i) and batch_num in self.reference:
                 self.conf_matrix['True Positive'] += 1
@@ -183,6 +209,8 @@ class FileProcessor:
                 result.append({
                     't': batch_current_t,
                     'i': batch_current_i,
+                    'v': batch_current_v,
+                    'ci': batch_current_ci,
                     'batch_index': batch_num,
                     'global_index': start,
                     'potential_events': potential_events

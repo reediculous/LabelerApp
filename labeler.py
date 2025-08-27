@@ -15,35 +15,114 @@ from state_saver import load_state, save_state
 
 global t_peak
 
-def filter_data(data, voltage=1800):
-    return True, []
-    params = {
-        1600: {
-            'h_threshold': 0.01,
-            'chunk_size': 15,
-            'overlap': 10,
-            'q_threshold': 0.15,
-        },
-        1800: {
-            'h_threshold': 0.025,
-            'chunk_size': 15,
-            'overlap': 10,
-            'q_threshold': 0.22,
-        },
-        2000: {
-            'h_threshold': 0.02,
-            'chunk_size': 15,
-            'overlap': 10,
-            'q_threshold': 0.15,
-        },
-    }
+
+def two_modes_hist(y, bins='fd'):
+    """
+    Estimate the two most frequent levels of y using a histogram.
+
+    bins:
+    - 'fd' -> Freedman–Diaconis (robust default for continuous data)
+    - or an int (e.g., 80) to force a fixed bin count.
+    Returns (low_mode, high_mode) or (None, None) if not computable.
+    """
+    y = np.asarray(y)
+    y = y[np.isfinite(y)]
+    if y.size == 0:
+        return None, None
+
+    hist, edges = np.histogram(y, bins=bins)
+    if hist.size == 0 or np.count_nonzero(hist) == 0:
+        return None, None
+
+    # Get indices of the top k (=2) bins by count
+    k = min(2, hist.size)
+    top_idx = np.argpartition(hist, -k)[-k:]
+    # Sort those top bins by descending count
+    top_idx = top_idx[np.argsort(hist[top_idx])[::-1]]
+
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    modes = centers[top_idx]
+
+    if modes.size == 1:
+        return modes[0], modes[0]  # only one mode found
+
+    low, high = np.sort(modes)
+    return float(low), float(high)
+
+
+def block_average(y, window):
+    N = len(y)
+    y = np.asarray(y)
+    # Number of full blocks
+    num_blocks = (N + window - 1) // window
+    indices = np.arange(N)
+    y_binned = np.empty_like(y)
+    for k in range(num_blocks):
+        start = k * window
+        end = min(start + window, N)
+        avg = np.mean(y[start:end])
+        y_binned[start:end] = avg
+    return y_binned
+
+
+def calculate_auto_corr_function(batch_data):
+    batch_data = np.asarray(batch_data)
+    n = len(batch_data)
+
+    # Remove mean
+    signal = batch_data - np.mean(batch_data)
+
+    # Calculate auto-correlation for each lag
+    auto_corr = np.zeros(n)
+
+    for lag in range(n):
+        if lag == 0:
+            auto_corr[lag] = np.sum(signal * signal)
+        else:
+            auto_corr[lag] = np.sum(signal[:-lag] * signal[lag:])
+
+    return auto_corr * 100
+
+
+def filter_data(data, voltage=1800, params=None):
+    low, high = two_modes_hist(data, bins='fd')
+    noise_bandwidth = high - low
+    high_threshold = high + 1.5*noise_bandwidth
+    low_threshold = low - 1.5*noise_bandwidth
+
+    if np.max(data) > high_threshold:
+        return True, []
+    if np.min(data) < low_threshold:
+        return True, []
+
+    if params is None:
+        params = {
+            1600: {
+                'h_threshold': 0.01,
+                'chunk_size': 15,
+                'overlap': 10,
+                'q_threshold': 0.15,
+            },
+            1800: {
+                'h_threshold': 0.025,
+                'chunk_size': 50,
+                'overlap': 14,
+                'q_threshold': 0.007515,
+            },
+            2000: {
+                'h_threshold': 0.02,
+                'chunk_size': 15,
+                'overlap': 10,
+                'q_threshold': 0.15,
+            },
+        }
 
     data = np.asarray(data)
+    data_shifted = data - 0.0000525
 
     chunk_size = params[voltage]['chunk_size']
     overlap = params[voltage]['overlap']
     q_threshold = params[voltage]['q_threshold']
-    h_threshold = params[voltage]['h_threshold']
 
     step = chunk_size - overlap
 
@@ -51,47 +130,14 @@ def filter_data(data, voltage=1800):
     potential_events = []
 
     # --- 1. Area-based detection ---
-    for start in range(0, len(data) - chunk_size + 1, step):
+    for start in range(0, len(data_shifted) - chunk_size + 1, step):
         chunk_start = start
         chunk_end = start + chunk_size
-        chunk = data[chunk_start:chunk_end]
+        chunk = data_shifted[chunk_start:chunk_end]
         area = np.trapz(chunk)
         if abs(area) > q_threshold:
             result = True
             potential_events.append([chunk_start, chunk_end])
-
-    # --- 2. Height-based detection ---
-    mean = np.mean(data)
-    deviations = np.abs(data - mean)
-    event_indices = np.where(deviations > h_threshold)[0]
-    if event_indices.size > 0:
-        result = True
-        # Group consecutive indices into intervals
-        start_idx = event_indices[0]
-        end_idx = event_indices[0]
-        for idx in event_indices[1:]:
-            if idx == end_idx + 1:
-                end_idx = idx
-            else:
-                potential_events.append([start_idx, end_idx + 1])  # end is exclusive
-                start_idx = idx
-                end_idx = idx
-        potential_events.append([start_idx, end_idx + 1])
-
-    # --- 3. Merge overlapping/adjacent intervals ---
-    if potential_events:
-        # Sort intervals by start
-        potential_events.sort(key=lambda x: x[0])
-        merged = [potential_events[0]]
-        for current in potential_events[1:]:
-            prev = merged[-1]
-            # If current interval overlaps or is adjacent to previous, merge them
-            if current[0] <= prev[1]:
-                merged[-1] = [prev[0], max(prev[1], current[1])]
-            else:
-                merged.append(current)
-        potential_events = merged
-
     return result, potential_events
 
 def combined_function(t, A, k, lambda_):
@@ -117,7 +163,7 @@ class InteractivePlotter(QMainWindow):
 
         # Store current file information
         self.current_file = None
-        self.batch_size = 2000
+        self.batch_size = 500
         self.overlap_size = 50
 
         # Dictionary to store selections organized by file
@@ -163,6 +209,7 @@ class InteractivePlotter(QMainWindow):
         self.canvas.mpl_connect('motion_notify_event', self.on_mouse_move)
 
         self.ax = self.figure.add_subplot(111)
+        self.ax_v = self.ax.twinx()
 
         # Enable key press events
         self.setFocusPolicy(Qt.StrongFocus)
@@ -231,15 +278,46 @@ class InteractivePlotter(QMainWindow):
 
     def plot_current_batch(self):
         self.ax.clear()
+        self.ax_v.clear()
+
         batch = self.current_batches[self.current_batch_index]
         self.current_t = batch['t']
         self.current_i = batch['i']
+        self.current_ci = batch['ci']
+        self.current_acf = calculate_auto_corr_function(self.current_i)
+        self.current_acf = self.current_acf[::-1]
+        self.current_v = batch['v']
         self.batch_index_to_save = batch['batch_index']
         batch_start_idx = batch['global_index']
         batch_end_idx = batch_start_idx + len(self.current_t)
 
         # Plot main data
         self.ax.plot(self.current_t, self.current_i)
+        self.ax.plot(self.current_t, self.current_ci)
+
+        self.ax_v.step(self.current_t, self.current_v, color='black', linewidth=1, alpha=0.7)
+        #self.ax_v.set_ylabel('Voltage')
+        self.ax_v.tick_params(axis='y', labelcolor='black')
+        self.ax_v.set_ylim(-2600, 2600)
+        box_kw = dict(facecolor='white', edgecolor='blue', alpha=0, pad=0.5)
+        v_left = np.mean(self.current_v[0:10])
+        v_right = np.mean(self.current_v[-1:-11:-1])
+        t_diff = self.current_t[1] - self.current_t[0]
+        self.ax_v.annotate(
+            f"{v_left:.2f}", xy=(self.current_t[0] - 20 * t_diff, self.current_v[0] + 100), xytext=(4, 0),
+            textcoords='offset points', ha='left', va='center',
+            color='black', fontsize=8, bbox=box_kw
+        )
+        self.ax_v.annotate(
+            f"{v_right:.2f}", xy=(self.current_t[-1] + 20 * t_diff, self.current_v[-1] + 100), xytext=(4, 0),
+            textcoords='offset points', ha='right', va='center',
+            color='black', fontsize=8, bbox=box_kw
+        )
+
+        self.ax.step(self.current_t, (self.current_acf * 2.5) - 0.001, color='r', linewidth=1.5, alpha=0.5)
+
+        #self.ax.step(self.current_t, self.smoothed_i, color='red', linewidth=0.8, alpha=0.6, label="5-point Step Avg")
+        #self.ax.step(self.current_t, [np.mean(self.current_i) - 0.01] * len(self.current_t), color='green', linewidth=0.5, alpha=0.5)
 
         if 'potential_events' in batch:
             for (event_start, event_end) in batch['potential_events']:
@@ -247,7 +325,20 @@ class InteractivePlotter(QMainWindow):
                 event_end_t = self.current_t[min(event_end, len(self.current_t) - 1)]
                 self.ax.axvspan(event_start_t, event_end_t, color='blue', alpha=0.12, zorder=1)
 
-        self.ax.set_ylim((-0.1, 2))
+        self.ax.set_ylim((-0.1 / 50, 0.3 / 50))
+
+        # Draw noise hint
+        low, high = two_modes_hist(self.current_i, bins='fd')
+
+        eps = 1e-12
+        color = '#9370DB'
+
+        # Draw lines
+        self.ax.axhline(low, color=color, linestyle='-', linewidth=0.3, alpha=0.65, zorder=5)
+        if abs(high - low) > eps:
+            self.ax.axhline(high, color=color, linestyle='-', linewidth=0.3, alpha=0.65, zorder=5)
+            # Fill between with transparency; behind other overlays
+            self.ax.axhspan(low, high, color=color, alpha=0.12, zorder=0)
 
         # Color overlap areas
         if self.overlap_size > 0:
@@ -316,6 +407,7 @@ class InteractivePlotter(QMainWindow):
                                     width="30%",
                                     height="30%",
                                     loc='upper right')
+        self.zoom_window.set_facecolor((1, 1, 1, 0.25))
         self.zoom_window.set_xlabel('Time (s)')
         self.zoom_window.set_ylabel('Current')
         self.zoom_window.set_ylim((
@@ -326,7 +418,7 @@ class InteractivePlotter(QMainWindow):
         self.canvas.draw()
 
     def on_mouse_move(self, event):
-        if event.inaxes != self.ax or not hasattr(self, 'current_t'):
+        if event.inaxes not in (self.ax, self.ax_v) or not hasattr(self, 'current_t'):
             return
 
         try:
@@ -346,6 +438,7 @@ class InteractivePlotter(QMainWindow):
             zoom_t = self.current_t[mask]
             zoom_i = self.current_i[mask]
             self.zoom_window.plot(zoom_t, zoom_i, 'b-')
+            self.zoom_window.step(zoom_t, [np.mean(self.current_i) - 0.01] * len(zoom_t), where='mid', color='green', linewidth=1, alpha=0.3)
             if self.fitted_line is not None:
                 fitted_line = self.fitted_line[0]
                 fitted_t = fitted_line.get_xdata()
@@ -370,7 +463,7 @@ class InteractivePlotter(QMainWindow):
             print(f"Error in zoom update: {e}")
 
     def on_click(self, event):
-        if event.inaxes != self.ax:
+        if event.inaxes not in (self.ax, self.ax_v):
             return
         x = event.xdata
 

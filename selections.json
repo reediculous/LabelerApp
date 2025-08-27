@@ -1,0 +1,37 @@
+[
+    {
+        "file_name": "/Users/danilnizamov/PycharmProjects/disser_labeler/cgl/AlN_ccurrent_50Ohm_1800V_30kHz_000132.npz",
+        "batch_size": 500,
+        "overlap_size": 50,
+        "selections": [
+            {
+                "start_index": 67,
+                "end_index": 92
+            },
+            {
+                "start_index": 127,
+                "end_index": 154
+            },
+            {
+                "start_index": 201,
+                "end_index": 235
+            },
+            {
+                "start_index": 287,
+                "end_index": 324
+            },
+            {
+                "start_index": 371,
+                "end_index": 418
+            },
+            {
+                "start_index": 701,
+                "end_index": 713
+            },
+            {
+                "start_index": 806,
+                "end_index": 850
+            }
+        ]
+    }
+]
