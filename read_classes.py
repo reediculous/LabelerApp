@@ -9,11 +9,11 @@ import matplotlib.pyplot as plt
 class NpzFileIterator:
     def __init__(self, directory, skip=0):
         """
-        Initialize the iterator with an option to skip files.
+        Инициализирует итератор с возможностью пропустить файлы в начале.
 
         Args:
-            directory (str): Path to the directory containing .npz files
-            skip (int): Number of files to skip from the beginning
+            directory (str): Путь к каталогу с файлами .npz
+            skip (int): Число файлов, которые нужно пропустить с начала
         """
         self.directory = directory
         self.capacitor_current_amp = 1.478774e-04 # TODO: remove hard-coding
@@ -91,10 +91,11 @@ class NpzFileIterator:
 
     def reset(self, skip=None):
         """
-        Reset the iterator with an optional new skip value.
+        Сбрасывает итератор с необязательным новым значением skip.
 
         Args:
-            skip (int, optional): New number of files to skip. If None, uses the original skip value.
+            skip (int, optional): Новое число файлов для пропуска.
+                Если None, используется исходное значение skip.
         """
         if skip is None:
             skip = self.skipped

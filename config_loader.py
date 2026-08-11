@@ -3,7 +3,7 @@ import sys
 import os
 
 def resource_path(relative_path):
-    """Get absolute path to resource, works for dev and PyInstaller exe"""
+    """Возвращает абсолютный путь к ресурсу (для разработки и exe через PyInstaller)."""
     try:
         base_path = sys._MEIPASS
     except Exception:
@@ -12,8 +12,8 @@ def resource_path(relative_path):
 
 def exe_dir_path(relative_path):
     """
-    Returns a path relative to the directory of the executable (or script, if unfrozen).
-    Use for user data/output folders.
+    Возвращает путь относительно каталога исполняемого файла (или скрипта, если не собран).
+    Используется для папок с данными пользователя и результатами.
     """
     if getattr(sys, 'frozen', False):  # Running as exe
         base_path = os.path.dirname(sys.executable)

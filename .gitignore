@@ -4,6 +4,15 @@
 data
 data_2600+
 
+batch_classifier_model.h5
+batch_classifier_scaler.pkl
+batch_classifier_threshold.pkl
+guide/
+build/
+dist/
+labeling_state.json
+selections.json
+
 ### macOS ###
 # General
 .DS_Store

@@ -18,12 +18,12 @@ global t_peak
 
 def two_modes_hist(y, bins='fd'):
     """
-    Estimate the two most frequent levels of y using a histogram.
+    Оценивает два наиболее частых уровня y по гистограмме.
 
     bins:
-    - 'fd' -> Freedman–Diaconis (robust default for continuous data)
-    - or an int (e.g., 80) to force a fixed bin count.
-    Returns (low_mode, high_mode) or (None, None) if not computable.
+    - 'fd' -> правило Freedman–Diaconis (устойчивый выбор по умолчанию для непрерывных данных)
+    - или int (например, 80) для фиксированного числа бинов.
+    Возвращает (low_mode, high_mode) или (None, None), если оценить нельзя.
     """
     y = np.asarray(y)
     y = y[np.isfinite(y)]
@@ -84,7 +84,7 @@ def calculate_auto_corr_function(batch_data):
     return auto_corr * 100
 
 
-def filter_data(data, voltage=1800, params=None):
+def filter_data(data, voltage=2200, params=None):
     low, high = two_modes_hist(data, bins='fd')
     noise_bandwidth = high - low
     high_threshold = high + 1.5*noise_bandwidth
@@ -115,6 +115,12 @@ def filter_data(data, voltage=1800, params=None):
                 'overlap': 10,
                 'q_threshold': 0.15,
             },
+            2200: {
+                'h_threshold': 0.02,
+                'chunk_size': 20,
+                'overlap': 11,
+                'q_threshold': 0.0101,
+            }
         }
 
     data = np.asarray(data)
@@ -298,7 +304,7 @@ class InteractivePlotter(QMainWindow):
         self.ax_v.step(self.current_t, self.current_v, color='black', linewidth=1, alpha=0.7)
         #self.ax_v.set_ylabel('Voltage')
         self.ax_v.tick_params(axis='y', labelcolor='black')
-        self.ax_v.set_ylim(-2600, 2600)
+        self.ax_v.set_ylim(-3500, 3500)
         box_kw = dict(facecolor='white', edgecolor='blue', alpha=0, pad=0.5)
         v_left = np.mean(self.current_v[0:10])
         v_right = np.mean(self.current_v[-1:-11:-1])
@@ -538,8 +544,8 @@ class InteractivePlotter(QMainWindow):
     # --------- NEW ---------
     def _find_region_near_line(self, x, tolerance=0.000001):
         """
-        If the click x is near to a region boundary, return (start, end) for that region,
-        else None. tolerance is in units of the x-axis.
+        Если клик по x близок к границе области, возвращает (start, end) этой области,
+        иначе None. tolerance задаётся в единицах оси x.
         """
         # Check all lines
         min_dist = float("inf")
